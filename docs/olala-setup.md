@@ -238,6 +238,66 @@ Requirements: CUDA toolkit ≥ 12, a GPU with ≥ 16 GB (bf16 weights 12.7 GiB +
 ```sh
 cmake -B build-cuda -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build-cuda -j 16
+
+## 2d. AMD (HIP / ROCm)
+
+Native AMD GPU support is provided by the
+[OLALA AMD Community ROCm Native Port](../README-AMD.md).
+
+Validated configuration: Linux x86_64, RDNA4 gfx1201,
+ROCm 7.1.0 and Olala BF16 GGUF weights.
+
+### Build
+
+    ROCM_PATH=/opt/rocm-7.1.0 scripts/amd/build.sh
+
+### Benchmark
+
+    scripts/amd/run.sh llama-bench -m olala-bf16.gguf -ngl 999 -p 128,512,1024,2048 -n 128 -b 2048 -ub 512 -r 3
+
+Reference gfx1201 results:
+
+| Benchmark | Tokens per second |
+|-----------|------------------:|
+| pp128     |           3277.59 |
+| pp512     |           6575.88 |
+| pp1024    |           6542.62 |
+| pp2048    |           6481.36 |
+| tg128     |             86.56 |
+
+### Run
+
+    scripts/amd/run.sh llama-cli -m olala-bf16.gguf -ngl 999
+
+### Serve
+
+    scripts/amd/run.sh llama-server -m olala-bf16.gguf -ngl 999 -c 2048 --port 8080
+
+### Validate
+
+    scripts/amd/validate.sh olala-bf16.gguf
+
+The launcher automatically loads the complete
+validated gfx1201 runtime profile.
+
+Numerical validation:
+
+- MAMBA3_MIMO: 19 passed tests
+- GEODESIC: 7 passed supported tests
+- MUL_MAT_ID: 946 passed tests
+- Deterministic generation: identical output
+- Performance reproducibility: within 1 percent
+
+Some Geodesic configurations are unsupported.
+RDNA2, RDNA3, other RDNA4 targets and quantized
+model inference require further validation.
+
+Further information:
+
+- [AMD community port](../README-AMD.md)
+- [Performance and validation](amd/PERFORMANCE.md)
+- [Maintenance strategy](amd/MAINTENANCE.md)
+
 # several toolkits installed? pin them:
 #   -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.x/bin/nvcc -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-12
 ```

@@ -7,6 +7,15 @@ This project aims to provide efficient AMD GPU inference,
 preserve the original NVIDIA CUDA implementation,
 and maintain compatibility with future OVH updates.
 
+## Official Olala setup guide
+
+This AMD port complements the official OVH setup procedure.
+
+- [Olala setup guide in this fork](docs/olala-setup.md)
+- [Official OVH setup guide](https://github.com/OVHai-LLM/llama.cpp/blob/main/docs/olala-setup.md)
+
+AMD HIP / ROCm instructions are provided in section 2d.
+
 ## Project status
 
 Experimental community release.
