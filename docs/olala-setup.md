@@ -242,7 +242,7 @@ cmake --build build-cuda -j 16
 ## 2d. AMD (HIP / ROCm)
 
 Native AMD GPU support is provided by the
-[OLALA AMD Community ROCm Native Port](../README-AMD.md).
+[OLALA AMD Community ROCm Native Port](../README.md).
 
 Validated configuration: Linux x86_64, RDNA4 gfx1201,
 ROCm 7.1.0 and Olala BF16 GGUF weights.
@@ -294,7 +294,7 @@ model inference require further validation.
 
 Further information:
 
-- [AMD community port](../README-AMD.md)
+- [AMD community port](../README.md)
 - [Performance and validation](amd/PERFORMANCE.md)
 - [Maintenance strategy](amd/MAINTENANCE.md)
 
