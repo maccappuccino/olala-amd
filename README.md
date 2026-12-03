@@ -1,3 +1,9 @@
+## AMD ROCm community port
+
+See [OLALA AMD Community ROCm Native Port](README-AMD.md)
+for AMD build instructions, validation results and
+architecture support.
+
 # llama.cpp — Olala 7A1B fork (`olala-master`)
 
 > This branch adds the Olala 7A1B hybrid model (Mamba3-MIMO + differential
