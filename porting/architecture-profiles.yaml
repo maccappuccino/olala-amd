@@ -10,6 +10,22 @@ architectures:
     mmf_direct_frag: 3
     mmf_waves_k384: 3
     mmf_waves_k768: 6
+    experimental_profiles:
+      gfx1201-graphs:
+        hip_graphs: true
+        q8_wide: false
+        status: experimental
+        profile: profiles/gfx1201-graphs.env
+      gfx1201-q8-wide:
+        hip_graphs: false
+        q8_wide: true
+        status: experimental
+        profile: profiles/gfx1201-q8-wide.env
+      gfx1201-q8-wide-graphs:
+        hip_graphs: true
+        q8_wide: true
+        status: experimental
+        profile: profiles/gfx1201-q8-wide-graphs.env
 
   gfx1100:
     family: RDNA3
