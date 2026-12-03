@@ -153,7 +153,9 @@ the Wide INT8 path was enabled.
   original backend paths.
 - Multi-GPU, long-context and concurrent serving
   workloads have not been validated by this campaign.
-- The 100 tokens/s target was not reached.
+- The controlled ABBA average was 98.845 tokens/s.
+- A separate hardened-build smoke test reached 100.31 tokens/s.
+  This is not the sustained ABBA reference.
 - The feature remains experimental and opt-in.
 
 ## Auto-tuning decision
@@ -169,3 +171,43 @@ was retained to avoid unnecessary complexity.
 
 See the validation directory for archived numerical
 and performance summaries.
+
+
+## Clean build reproducibility
+
+Validated from an independent Git clone at commit 6efc5f6bb.
+
+| Profile | pp512 | tg128 |
+|---|---:|---:|
+| gfx1201 | 6613.64 | 86.79 |
+| gfx1201-graphs | 6438.86 | 91.15 |
+| gfx1201-q8-wide | 6693.47 | 94.42 |
+| gfx1201-q8-wide-graphs | 6564.21 | 98.50 |
+
+All four profiles passed the 3% reproducibility threshold.
+Decode throughput differed by less than 0.4% from the
+corresponding references.
+
+### Backend regression tests
+
+| Operation | Passed |
+|---|---:|
+| MAMBA3_MIMO | 19/19 |
+| GEODESIC | 7/7 |
+| MUL_MAT_ID | 946/946 |
+| Total | 972/972 |
+
+Wide INT8 was disabled during these backend regression tests.
+Unsupported configurations were excluded.
+
+### Hardened experimental dispatch
+
+Restricted to the validated single-device gfx1201 configuration.
+
+| Kernel | Wide disabled | Wide enabled |
+|---|---:|---:|
+| Original Q8_0 MMQ | 29670 | 0 |
+| Wide INT8 GEMV | 0 | 29670 |
+| Wide activation quantization | 0 | 29670 |
+
+The experimental compute kernels remained unchanged.

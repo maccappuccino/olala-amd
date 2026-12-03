@@ -1,4 +1,6 @@
 17fb32b6d742957379a9352338d4d2624aa714ad05a6d954f250f20ba53a5066  q8-wide-autotuning.txt
+6c3503714f422b46758255c5ae478cbe876431a4b402cce9eaf7ec1bae252332  q8-wide-clean-backend-tests.txt
+f07a702de97795e1ed07bfa6b2d6288173c91ddc97bc5b2ccbce3dc511a2de90  q8-wide-clean-build.txt
 6eaae837c56f0843e1bd3b06bdd839df7e15336733d68daa070be823a2385674  q8-wide-final-dispatch.txt
 56d97bc88e1760ba5811f06969eb4bf63a97e0a6c354badeb777163c552ec821  q8-wide-final-performance.txt
 c4a2f4a5299f3c893823c2b15e9f437a35031ae336c3195b608746757ac1c754  q8-wide-final-quality.txt

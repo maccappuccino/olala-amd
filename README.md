@@ -7,6 +7,80 @@ This project aims to provide efficient AMD GPU inference,
 preserve the original NVIDIA CUDA implementation,
 and maintain compatibility with future OVH updates.
 
+## v0.2.0: Wide INT8 and HIP Graphs
+
+This release extends the native AMD RDNA4 port with experimental
+Q8_0 Wide INT8 decode kernels and optional HIP Graphs.
+
+The original BF16 kernel implementation and default build
+configuration remain unchanged.
+
+### Reproducible performance
+
+AMD Radeon AI PRO R9700, gfx1201, ROCm 7.1, Linux.
+
+Results reproduced from an independent Git clone:
+
+| Profile | Model format | Prefill pp512 | Decode tg128 |
+|---|---|---:|---:|
+| gfx1201 | BF16 | 6613.64 | 86.79 |
+| gfx1201-graphs | BF16 | 6438.86 | 91.15 |
+| gfx1201-q8-wide | Q8_0 SAFE2 | 6693.47 | 94.42 |
+| gfx1201-q8-wide-graphs | Q8_0 SAFE2 | 6564.21 | 98.50 |
+
+Throughput is reported in tokens per second.
+
+The controlled Q8_0 ABBA comparison measured 98.845 tokens/s,
+a 13.302% improvement over the original Q8_0 dispatch.
+
+A separate final smoke test reached 100.31 tokens/s.
+
+### Build
+
+Standard build:
+
+    scripts/amd/build.sh
+
+Optional HIP Graphs build:
+
+    AMD_HIP_GRAPHS=ON scripts/amd/build.sh
+
+Set ROCM_PATH if ROCm is installed outside /opt/rocm.
+
+The two configurations use separate build directories.
+
+### Run
+
+Original BF16 profile:
+
+    scripts/amd/run-profile.sh gfx1201 llama-cli -m /path/to/olala-bf16.gguf -ngl 999
+
+Experimental Q8_0 Wide INT8 with HIP Graphs:
+
+    scripts/amd/run-profile.sh gfx1201-q8-wide-graphs llama-cli -m /path/to/olala-q8_0-safe2.gguf -ngl 999
+
+The launcher loads the validated RDNA4 tuning environment
+and isolates one GPU. AMD_GPU_INDEX selects the physical GPU.
+
+### Numerical validation
+
+- 972/972 supported backend regression tests passed.
+- 43,350,260 FP32 elements compared in the direct decode audit.
+- Global decode kernel NRMSE: 2.51e-7.
+- No non-finite values in the numerical audits.
+- Bitwise identical prefill logits across optimized and reference paths.
+- Q8_0 Top-1 agreement with BF16: 96.785427%.
+- 3,733 WikiText-2 token positions evaluated.
+- Five identical deterministic generations with and without HIP Graphs.
+
+Wide INT8 and HIP Graphs remain experimental and opt-in.
+Exhaustive end-to-end decode logits validation with graph
+replay has not been performed.
+
+See [Q8 Wide INT8 validation](docs/amd/Q8-WIDE.md)
+for methodology, results and limitations.
+
+
 ## Official Olala setup guide
 
 This AMD port complements the official OVH setup procedure.

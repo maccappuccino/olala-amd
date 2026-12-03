@@ -1,0 +1,22 @@
+
+gfx1201
+  pp512: 6613.640 t/s (+0.574%)
+  tg128: 86.790 t/s (+0.185%)
+  REPRODUCIBILITY: PASS
+
+gfx1201-graphs
+  pp512: 6438.860 t/s (-1.275%)
+  tg128: 91.150 t/s (+0.385%)
+  REPRODUCIBILITY: PASS
+
+gfx1201-q8-wide
+  pp512: 6693.470 t/s (+0.815%)
+  tg128: 94.420 t/s (+0.228%)
+  REPRODUCIBILITY: PASS
+
+gfx1201-q8-wide-graphs
+  pp512: 6564.210 t/s (-0.210%)
+  tg128: 98.500 t/s (-0.349%)
+  REPRODUCIBILITY: PASS
+
+ALL FOUR PROFILES: PASS
