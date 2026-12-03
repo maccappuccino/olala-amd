@@ -1418,6 +1418,250 @@ static void mul_mat_vec_q_switch_type(
     }
 }
 
+
+#if defined(GGML_USE_HIP)
+
+// Experimental Q8_0 decode path.
+// Private activation layout, not a GGUF tensor type.
+
+struct olala_q8_wide_block {
+    float d;
+    int8_t qs[32];
+};
+
+static_assert(sizeof(olala_q8_wide_block) == 36);
+
+static __global__ void olala_q8_wide_quant(
+        const char * src,
+        olala_q8_wide_block * dst,
+        int kblocks,
+        int64_t stride_channel) {
+
+    const int lane = threadIdx.x & 31;
+    const int wave = threadIdx.x >> 5;
+
+    const int kb = blockIdx.x * 4 + wave;
+    const int channel = blockIdx.y;
+
+    if (kb >= kblocks) {
+        return;
+    }
+
+    const float * x = reinterpret_cast<const float *>(
+        src + channel * stride_channel);
+
+    const float v = x[kb * 32 + lane];
+
+    float amax = fabsf(v);
+
+    #pragma unroll
+    for (int step = 16; step > 0; step >>= 1) {
+        amax = fmaxf(amax, __shfl_xor(amax, step, 32));
+    }
+
+    const float scale = amax / 127.0f;
+
+    const float q = scale == 0.0f ?
+        0.0f : roundf(v / scale);
+
+    olala_q8_wide_block & out =
+        dst[channel * kblocks + kb];
+
+    out.qs[lane] =
+        static_cast<int8_t>(fmaxf(-127.0f, fminf(127.0f, q)));
+
+    if (lane == 0) {
+        out.d = scale;
+    }
+}
+
+static __global__ void olala_q8_wide_gemv(
+        const char * weights,
+        const olala_q8_wide_block * activations,
+        const int32_t * ids,
+        char * dst,
+        int kblocks,
+        int nrows,
+        int nchannels_y,
+        int64_t weight_row_stride,
+        int64_t weight_expert_stride,
+        int64_t dst_channel_stride) {
+
+    const int lane = threadIdx.x & 31;
+    const int wave = threadIdx.x >> 5;
+
+    const int row = blockIdx.x * 4 + wave;
+    const int channel = blockIdx.y;
+
+    if (row >= nrows) {
+        return;
+    }
+
+    const int expert = ids ? ids[channel] : 0;
+    const int ychannel = channel % nchannels_y;
+
+    const block_q8_0 * w =
+        reinterpret_cast<const block_q8_0 *>(
+            weights +
+            expert * weight_expert_stride +
+            row * weight_row_stride);
+
+    const olala_q8_wide_block * y =
+        activations + ychannel * kblocks;
+
+    float acc = 0.0f;
+
+    // Four lanes cooperate on each 32-value Q8 block.
+    const int subgroup = lane & 3;
+
+    for (int kb = lane >> 2;
+         kb < kblocks;
+         kb += 8) {
+
+        int dot = 0;
+
+        #pragma unroll
+        for (int j = 0; j < 2; ++j) {
+            const int iq = subgroup * 2 + j;
+
+            dot = ggml_cuda_dp4a(
+                get_int_b2(w[kb].qs, iq),
+                get_int_b4(y[kb].qs, iq),
+                dot);
+        }
+
+        const float d =
+            __half2float(w[kb].d) * y[kb].d;
+
+        acc += d * static_cast<float>(dot);
+    }
+
+    #pragma unroll
+    for (int step = 16; step > 0; step >>= 1) {
+        acc += __shfl_xor(acc, step, 32);
+    }
+
+    if (lane == 0) {
+        float * out = reinterpret_cast<float *>(
+            dst + channel * dst_channel_stride);
+
+        out[row] = acc;
+    }
+}
+
+bool olala_hip_q8_wide(
+        ggml_backend_cuda_context & ctx,
+        const ggml_tensor * src0,
+        const ggml_tensor * src1,
+        const ggml_tensor * ids,
+        ggml_tensor * dst) {
+
+    static const char * env = getenv("OLALA_HIP_Q8_WIDE");
+
+    if (!env || env[0] != '1' || env[1] != '\0') {
+        return false;
+    }
+
+    const int cc = ggml_cuda_info().devices[ctx.device].cc;
+
+    if (!GGML_CUDA_CC_IS_RDNA4(cc)) {
+        return false;
+    }
+
+    if (src0->type != GGML_TYPE_Q8_0 ||
+        src1->type != GGML_TYPE_F32 ||
+        dst->type != GGML_TYPE_F32) {
+        return false;
+    }
+
+    // Only the single-token layouts covered by this prototype.
+    if (src0->ne[3] != 1 ||
+        src1->ne[2] != 1 ||
+        src1->ne[3] != 1 ||
+        dst->ne[2] != 1 ||
+        dst->ne[3] != 1 ||
+        src0->ne[0] != src1->ne[0] ||
+        src0->ne[0] % 32 != 0 ||
+        dst->ne[0] != src0->ne[1] ||
+        src0->nb[0] != sizeof(block_q8_0) ||
+        src1->nb[0] != sizeof(float) ||
+        dst->nb[0] != sizeof(float)) {
+        return false;
+    }
+
+    if (ggml_backend_buffer_get_usage(src0->buffer) ==
+        GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
+        return false;
+    }
+
+    if (ids) {
+        if (ids->type != GGML_TYPE_I32 ||
+            ids->nb[0] != sizeof(int32_t) ||
+            ids->ne[0] != dst->ne[1] ||
+            ids->ne[1] != 1 ||
+            ids->ne[2] != 1 ||
+            ids->ne[3] != 1 ||
+            src1->ne[1] < 1 ||
+            dst->ne[1] % src1->ne[1] != 0) {
+            return false;
+        }
+    } else {
+        if (src0->ne[2] != 1 ||
+            src1->ne[1] != 1 ||
+            dst->ne[1] != 1) {
+            return false;
+        }
+    }
+
+    const int kblocks = src0->ne[0] / 32;
+    const int nrows = src0->ne[1];
+    const int ny = src1->ne[1];
+    const int nd = dst->ne[1];
+
+    if (kblocks <= 0 || nrows <= 0 || ny <= 0 || nd <= 0) {
+        return false;
+    }
+
+    cudaStream_t stream = ctx.stream();
+
+    ggml_cuda_pool_alloc<char> buffer(
+        ctx.pool(),
+        size_t(kblocks) * ny * sizeof(olala_q8_wide_block));
+
+    auto * q = reinterpret_cast<olala_q8_wide_block *>(
+        buffer.get());
+
+    olala_q8_wide_quant<<<
+        dim3((kblocks + 3) / 4, ny),
+        dim3(128), 0, stream>>>(
+            static_cast<const char *>(src1->data),
+            q,
+            kblocks,
+            src1->nb[1]);
+
+    CUDA_CHECK(cudaGetLastError());
+
+    olala_q8_wide_gemv<<<
+        dim3((nrows + 3) / 4, nd),
+        dim3(128), 0, stream>>>(
+            static_cast<const char *>(src0->data),
+            q,
+            ids ? static_cast<const int32_t *>(ids->data) : nullptr,
+            static_cast<char *>(dst->data),
+            kblocks,
+            nrows,
+            ny,
+            src0->nb[1],
+            src0->nb[2],
+            dst->nb[1]);
+
+    CUDA_CHECK(cudaGetLastError());
+
+    return true;
+}
+
+#endif
+
 void ggml_cuda_mul_mat_vec_q(
         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
         const ggml_cuda_mm_fusion_args_host * fusion) {

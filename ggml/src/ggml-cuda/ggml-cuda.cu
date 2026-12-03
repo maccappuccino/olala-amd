@@ -1632,6 +1632,16 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
 }
 
 // [TAG_GGML_PREC] src1 must not go below bf16 (activations beyond the half range): do not use the kernels with fp16 scales
+
+#if defined(GGML_USE_HIP)
+bool olala_hip_q8_wide(
+    ggml_backend_cuda_context & ctx,
+    const ggml_tensor * src0,
+    const ggml_tensor * src1,
+    const ggml_tensor * ids,
+    ggml_tensor * dst);
+#endif
+
 static bool ggml_cuda_mul_mat_src1_wide(const ggml_tensor * src0, const ggml_tensor * dst) {
     if (!ggml_is_quantized(src0->type)) {
         return false;
@@ -1897,6 +1907,11 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
         return;
     }
     if (ggml_cuda_mul_mat_src1_wide(src0, dst)) {
+#if defined(GGML_USE_HIP)
+        if (olala_hip_q8_wide(ctx, src0, src1, nullptr, dst)) {
+            return;
+        }
+#endif
         if (ggml_cuda_mmq_has_f32_scale(src0->type) && ggml_cuda_should_use_mmq(src0->type, cc, ne11, /*n_experts =*/ 0)) {
             ggml_cuda_mul_mat_q(ctx, src0, src1, nullptr, dst);
         } else {
@@ -1966,6 +1981,11 @@ static void ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor * 
     // [TAG_MUL_MAT_ID_CUDA_GRAPHS]
     const bool src1_wide = ggml_cuda_mul_mat_src1_wide(src0, dst);
     if (src1_wide) {
+#if defined(GGML_USE_HIP)
+        if (olala_hip_q8_wide(ctx, src0, src1, ids, dst)) {
+            return;
+        }
+#endif
         if (ggml_cuda_mmq_has_f32_scale(src0->type) && ggml_cuda_should_use_mmq(src0->type, cc, ne12, /*n_experts=*/ne02)) {
             ggml_cuda_mul_mat_q(ctx, src0, src1, ids, dst);
             return;
