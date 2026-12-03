@@ -92,7 +92,24 @@ for name, ref in reference.items():
         f"{val:12.2f} {delta:+9.3f}%"
     )
 
-print("BENCHMARK: PASS")
+print("BENCHMARK EXECUTION: PASS")
+
+import os
+
+if os.environ.get("AMD_STRICT_REFERENCE") == "1":
+    failures = [
+        name for name, ref in reference.items()
+        if results[name] < ref * 0.97
+    ]
+
+    if failures:
+        print("PERFORMANCE REGRESSION: FAIL")
+        print("FAILED TESTS:", ", ".join(failures))
+        raise SystemExit(1)
+
+    print("PERFORMANCE REGRESSION: PASS")
+else:
+    print("PERFORMANCE: REPORT ONLY")
 print("REFERENCE: historical gfx1201 host")
 print("NUMERICAL QUALITY: not tested")
 PY
