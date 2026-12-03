@@ -1,0 +1,6 @@
+Final hardened dispatch smoke tests
+AMD Radeon AI PRO R9700 / gfx1201
+ROCm 7.1
+
+| olala ?B Q8_0                  |   6.40 GiB |     6.78 B | ROCm       | 999 |           tg128 |         95.32 ± 0.57 |
+| olala ?B Q8_0                  |   6.40 GiB |     6.78 B | ROCm       | 999 |           tg128 |        100.31 ± 0.51 |

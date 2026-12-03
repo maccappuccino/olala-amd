@@ -1562,9 +1562,36 @@ bool olala_hip_q8_wide(
         return false;
     }
 
-    const int cc = ggml_cuda_info().devices[ctx.device].cc;
+    // Restrict this experimental path to the validated
+    // single-device gfx1201 configuration.
+    const auto & info = ggml_cuda_info();
 
-    if (!GGML_CUDA_CC_IS_RDNA4(cc)) {
+    if (info.device_count != 1 ||
+        info.physical_device_count != 1 ||
+        ctx.device != 0) {
+        return false;
+    }
+
+    const int cc = info.devices[ctx.device].cc;
+
+    if (!GGML_CUDA_CC_IS_RDNA4(cc) ||
+        info.devices[ctx.device].warp_size != 32) {
+        return false;
+    }
+
+    static const bool validated_arch = []() {
+        hipDeviceProp_t prop{};
+        if (hipGetDeviceProperties(&prop, 0) != hipSuccess) {
+            return false;
+        }
+
+        const char * arch = prop.gcnArchName;
+
+        return strncmp(arch, "gfx1201", 7) == 0 &&
+               (arch[7] == 0 || arch[7] == ':');
+    }();
+
+    if (!validated_arch) {
         return false;
     }
 
@@ -1589,6 +1616,26 @@ bool olala_hip_q8_wide(
         return false;
     }
 
+    if (!src0->buffer || !src1->buffer || !dst->buffer ||
+        !src0->data || !src1->data || !dst->data ||
+        (ids && (!ids->buffer || !ids->data))) {
+        return false;
+    }
+
+    // Bound the prototype's integer indexing and grid sizes.
+    // Unsupported shapes retain the original dispatch.
+    if (src0->ne[0] <= 0 ||
+        src0->ne[0] > 1048576 ||
+        src0->ne[1] <= 0 ||
+        src0->ne[1] > 16777216 ||
+        src0->ne[2] <= 0 ||
+        src1->ne[1] <= 0 ||
+        src1->ne[1] > 64 ||
+        dst->ne[1] <= 0 ||
+        dst->ne[1] > 64) {
+        return false;
+    }
+
     if (ggml_backend_buffer_get_usage(src0->buffer) ==
         GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
         return false;
@@ -1598,6 +1645,7 @@ bool olala_hip_q8_wide(
         if (ids->type != GGML_TYPE_I32 ||
             ids->nb[0] != sizeof(int32_t) ||
             ids->ne[0] != dst->ne[1] ||
+            src0->ne[2] < dst->ne[1] ||
             ids->ne[1] != 1 ||
             ids->ne[2] != 1 ||
             ids->ne[3] != 1 ||
