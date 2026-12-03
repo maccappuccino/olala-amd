@@ -6,7 +6,22 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 ARCH="${AMD_ARCH:-gfx1201}"
 ROCM="${ROCM_PATH:-/opt/rocm}"
-BUILD="${AMD_BUILD_DIR:-$ROOT/build-amd-$ARCH}"
+GRAPHS="${AMD_HIP_GRAPHS:-OFF}"
+
+case "$GRAPHS" in
+    ON)
+        DEFAULT_BUILD="$ROOT/build-amd-$ARCH-graphs"
+        ;;
+    OFF)
+        DEFAULT_BUILD="$ROOT/build-amd-$ARCH"
+        ;;
+    *)
+        echo "ERROR: AMD_HIP_GRAPHS must be ON or OFF" >&2
+        exit 1
+        ;;
+esac
+
+BUILD="${AMD_BUILD_DIR:-$DEFAULT_BUILD}"
 JOBS="${AMD_BUILD_JOBS:-8}"
 
 if [[ "$ARCH" != "gfx1201" ]]; then
@@ -32,7 +47,7 @@ ARGS=(
     -DGGML_HIP=ON
     -DGGML_CUDA=OFF
     -DGGML_VULKAN=OFF
-    -DGGML_HIP_GRAPHS=OFF
+    -DGGML_HIP_GRAPHS="$GRAPHS"
     -DGGML_HIP_NO_VMM=ON
     -DGGML_HIP_MMQ_MFMA=ON
     -DGGML_HIP_RCCL=OFF
@@ -50,6 +65,21 @@ ARGS=(
 echo "Architecture: $ARCH"
 echo "ROCm: $ROCM"
 echo "Build directory: $BUILD"
+echo "HIP Graphs: $GRAPHS"
+
+if [[ -f "$BUILD/CMakeCache.txt" ]]; then
+    EXISTING_GRAPHS="$(
+        sed -n 's/^GGML_HIP_GRAPHS:BOOL=//p' \
+            "$BUILD/CMakeCache.txt"
+    )"
+
+    if [[ -n "$EXISTING_GRAPHS" &&
+          "$EXISTING_GRAPHS" != "$GRAPHS" ]]; then
+        echo "ERROR: existing build uses HIP Graphs=$EXISTING_GRAPHS" >&2
+        echo "Select a separate AMD_BUILD_DIR." >&2
+        exit 1
+    fi
+fi
 
 if [[ "${1:-}" == "--dry-run" ]]; then
     printf '%q ' cmake "${ARGS[@]}"
