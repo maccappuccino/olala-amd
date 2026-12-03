@@ -1,0 +1,77 @@
+PROMPT 00: 121 tokens checked
+PROMPT 01: 121 tokens checked
+PROMPT 02: 116 tokens checked
+PROMPT 03: 111 tokens checked
+PROMPT 04: 128 tokens checked
+PROMPT 05: 118 tokens checked
+PROMPT 06: 112 tokens checked
+PROMPT 07: 105 tokens checked
+PROMPT 08: 116 tokens checked
+PROMPT 09: 114 tokens checked
+PROMPT 10: 120 tokens checked
+PROMPT 11: 109 tokens checked
+PROMPT 12: 105 tokens checked
+PROMPT 13: 111 tokens checked
+PROMPT 14: 124 tokens checked
+PROMPT 15: 131 tokens checked
+PROMPT 16: 115 tokens checked
+PROMPT 17: 116 tokens checked
+PROMPT 18: 111 tokens checked
+PROMPT 19: 104 tokens checked
+PROMPT 20: 127 tokens checked
+PROMPT 21: 125 tokens checked
+PROMPT 22: 121 tokens checked
+PROMPT 23: 113 tokens checked
+PROMPT 24: 119 tokens checked
+PROMPT 25: 78 tokens checked
+PROMPT 26: 135 tokens checked
+PROMPT 27: 120 tokens checked
+PROMPT 28: 118 tokens checked
+PROMPT 29: 142 tokens checked
+PROMPT 30: 119 tokens checked
+PROMPT 31: 108 tokens checked
+
+========== FINAL QUALITY SUMMARY ==========
+PROMPTS: 32
+TOKEN POSITIONS: 3733
+UNIQUE LOGITS CHECKED: 1134354176
+TOTAL LOGITS COVERED: 2835885440
+NONFINITE: 0
+
+Q8-F0 / Q8-F1
+  IDENTICAL FILES: 32/32
+  TOP1 AGREEMENT: 100.000000%
+  NRMSE: 0
+  MAXABS: 0
+
+Q8-F1 / Q8-G1
+  IDENTICAL FILES: 32/32
+  TOP1 AGREEMENT: 100.000000%
+  NRMSE: 0
+  MAXABS: 0
+
+Q8-F0 / Q8-G1
+  IDENTICAL FILES: 32/32
+  TOP1 AGREEMENT: 100.000000%
+  NRMSE: 0
+  MAXABS: 0
+
+BF16-F0 / BF16-G0
+  IDENTICAL FILES: 32/32
+  TOP1 AGREEMENT: 100.000000%
+  NRMSE: 0
+  MAXABS: 0
+
+BF16-F0 / Q8-F0
+  TOP1 AGREEMENT: 96.785427%
+  NRMSE: 4.6128594926e-02
+  MAXABS: 1.3826414108e+01
+
+BF16-F0 / Q8-G1
+  TOP1 AGREEMENT: 96.785427%
+  NRMSE: 4.6128594926e-02
+  MAXABS: 1.3826414108e+01
+
+PREFILL NUMERICAL VALIDATION: PASS
+GRAPH PREFILL REGRESSION: NONE
+QUANTIZATION FIDELITY: MEASURED

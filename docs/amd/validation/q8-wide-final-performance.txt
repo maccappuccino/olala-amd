@@ -1,0 +1,24 @@
+Q8_0 SAFE2
+TEST                 F0           G1         GAIN
+pp128          3671.070     3651.080      -0.545%
+pp512          6622.745     6578.050      -0.675%
+pp1024         6564.445     6456.180      -1.649%
+pp2048         6474.770     6442.885      -0.492%
+tg128            87.240       98.845     +13.302%
+
+BF16 REGRESSION CHECK
+TEST                 F0           G0         GAIN
+pp128          3257.010     3221.650      -1.086%
+pp512          6575.900     6522.040      -0.819%
+pp1024         6525.750     6422.400      -1.584%
+pp2048         6481.310     6430.890      -0.778%
+tg128            86.630       90.800      +4.814%
+
+GENERATION CHECK
+PROMPT 0: IDENTICAL
+PROMPT 1: IDENTICAL
+PROMPT 2: IDENTICAL
+PROMPT 3: IDENTICAL
+PROMPT 4: IDENTICAL
+IDENTICAL GENERATIONS: 5/5
+LOGITS VALIDATION: PENDING
