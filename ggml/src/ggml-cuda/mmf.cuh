@@ -3,6 +3,8 @@
 #include "mma.cuh"
 #include "common.cuh"
 #include "convert.cuh"
+#include <cstdio>
+#include <cstdlib>
 
 using namespace ggml_cuda_mma;
 
@@ -34,6 +36,8 @@ static constexpr __device__ int mmf_get_padding() {
 }
 
 struct mmf_ids_data {
+    const int2 * tile_list = nullptr;
+    int tile_capacity = 0;
     const int32_t * ids_src_compact = nullptr;
     const int32_t * ids_dst_compact = nullptr;
     const int32_t * expert_bounds_dev = nullptr;
@@ -303,7 +307,7 @@ static __global__ void mul_mat_f(
 }
 
 //This kernel is for larger batch sizes of mul_mat_id
-template <typename T, int rows_per_block, int cols_per_block, int nwarps>
+template <typename T, int rows_per_block, int cols_per_block, int nwarps, bool COMPACT_GRID = false, int DIRECT_FRAG = 0>
 __launch_bounds__(ggml_cuda_get_physical_warp_size()*nwarps, 1)
 static __global__ void mul_mat_f_ids(
         const T * __restrict__ x, const float * __restrict__ y,
@@ -312,7 +316,8 @@ static __global__ void mul_mat_f_ids(
         const int ncols, const int ncols_dst_total, const int nchannels_dst, const int stride_row, const int stride_col_y, const int stride_col_dst,
         const int channel_ratio, const int stride_channel_x, const int stride_channel_y, const int stride_channel_dst,
         const int sample_ratio, const int stride_sample_x, const int stride_sample_y, const int stride_sample_dst,
-        const uint3 sis1_fd, const uint3 nch_fd) {
+        const uint3 sis1_fd, const uint3 nch_fd,
+        const int2 * __restrict__ tile_list = nullptr) {
 // TODO: handle this in a consistent and simpler way after AMD MFMA support has been added
 #if defined(VOLTA_MMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE) || defined(AMD_MFMA_AVAILABLE)
 #if defined(AMD_WMMA_AVAILABLE)
@@ -344,6 +349,30 @@ static __global__ void mul_mat_f_ids(
     }
 
 
+
+#if defined(GGML_USE_HIP) && defined(RDNA4) && defined(AMD_WMMA_AVAILABLE)
+
+    constexpr bool direct_a =
+        COMPACT_GRID &&
+        std::is_same_v<T,nv_bfloat162> &&
+        rows_per_block == 32 &&
+        cols_per_block == 16 &&
+        (DIRECT_FRAG & 1);
+
+    constexpr bool direct_b =
+        COMPACT_GRID &&
+        std::is_same_v<T,nv_bfloat162> &&
+        rows_per_block == 32 &&
+        cols_per_block == 16 &&
+        (DIRECT_FRAG & 2);
+
+#else
+
+    constexpr bool direct_a = false;
+    constexpr bool direct_b = false;
+
+#endif
+
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
     constexpr int tile_k_padded = warp_size + mmf_get_padding();
     constexpr int ntA = rows_per_block / tile_A::I;
@@ -351,13 +380,33 @@ static __global__ void mul_mat_f_ids(
 
     const int row0        = blockIdx.x * rows_per_block;
 
-    const int expert_idx = blockIdx.y;
+    int expert_idx;
+    int tile_idx;
+
+    if constexpr (COMPACT_GRID) {
+
+        // Element zero stores the actual tile count.
+        const int work = blockIdx.y;
+
+        if (work >= tile_list[0].x) {
+            return;
+        }
+
+        const int2 task = tile_list[work+1];
+
+        expert_idx = task.x;
+        tile_idx = task.y;
+
+    } else {
+
+        expert_idx = blockIdx.y;
+        tile_idx = blockIdx.z;
+    }
     const int expert_start = expert_bounds[expert_idx];
     const int expert_end   = expert_bounds[expert_idx + 1];
     const int ncols_expert = expert_end - expert_start;
 
     const int tiles_for_expert = (ncols_expert + cols_per_block - 1) / cols_per_block;
-    const int tile_idx = blockIdx.z;
     if (tile_idx >= tiles_for_expert) {
         return;
     }
@@ -389,6 +438,44 @@ static __global__ void mul_mat_f_ids(
 
     for (int col = threadIdx.y*warp_size + threadIdx.x; col < ncols; col += nwarps*warp_size) {
         tile_A A[ntA][warp_size / tile_A::J];
+
+        if constexpr (direct_a) {
+
+            const int wave_k =
+                col-threadIdx.x;
+
+#pragma unroll
+            for (int itA = 0;
+                 itA < ntA; ++itA) {
+
+#pragma unroll
+                for (int k0 = 0;
+                     k0 < warp_size;
+                     k0 += tile_A::J) {
+
+                    tile_A & frag =
+                        A[itA][k0/tile_A::J];
+
+#pragma unroll
+                    for (int l = 0;
+                         l < tile_A::ne; ++l) {
+
+                        const int i =
+                            itA*tile_A::I
+                            + tile_A::get_i(l);
+
+                        const int j =
+                            wave_k+k0
+                            + tile_A::get_j(l);
+
+                        frag.x[l] =
+                            x[i*stride_row+j];
+                    }
+                }
+            }
+
+        } else {
+
 #pragma unroll
         for (int itA = 0; itA < ntA; ++itA) {
             ggml_cuda_syncwarp();
@@ -401,6 +488,8 @@ static __global__ void mul_mat_f_ids(
             for (int k0 = 0; k0 < warp_size; k0 += tile_A::J) {
                 load_ldmatrix(A[itA][k0/tile_A::J], tile_xy + k0, tile_k_padded);
             }
+        }
+
         }
 
         if constexpr (std::is_same_v<T, float>) {
@@ -456,6 +545,90 @@ static __global__ void mul_mat_f_ids(
                     next_buf ^= 1;
                 }
             }
+        } else if constexpr (direct_b) {
+
+            const int wave_k =
+                col-threadIdx.x;
+
+#pragma unroll
+            for (int itB = 0;
+                 itB < ntB; ++itB) {
+
+                const int j =
+                    itB*tile_B::I
+                    + tile_B::get_i(0);
+
+                const int global_j =
+                    col_base+j;
+
+                int token = -1;
+                int channel = 0;
+
+                if (j < cols_per_block &&
+                    global_j < ncols_expert) {
+
+                    const int src_entry =
+                        ids_src_expert[global_j];
+
+                    const uint2 qrm =
+                        fast_div_modulo(
+                            (uint32_t)src_entry,
+                            sis1_fd);
+
+                    token = (int)qrm.x;
+                    channel = (int)qrm.y;
+                }
+
+                const bool valid =
+                    token >= 0 &&
+                    token < ncols_dst_total;
+
+#pragma unroll
+                for (int k0 = 0;
+                     k0 < warp_size;
+                     k0 += tile_B::J) {
+
+                    tile_B B;
+
+#pragma unroll
+                    for (int l = 0;
+                         l < tile_B::ne; ++l) {
+
+                        const int kp =
+                            wave_k+k0
+                            + tile_B::get_j(l);
+
+                        float2 value =
+                            make_float2(
+                                0.0f,0.0f);
+
+                        if (valid) {
+
+                            value =
+                                *(const float2*)
+                                &y[
+                                    channel*stride_channel_y
+                                    + 2*(token*stride_col_y+kp)
+                                ];
+                        }
+
+                        B.x[l] =
+                            ggml_cuda_cast<T>(
+                                value);
+                    }
+
+#pragma unroll
+                    for (int itA = 0;
+                         itA < ntA; ++itA) {
+
+                        mma(
+                            C[itA][itB],
+                            A[itA][k0/tile_B::J],
+                            B);
+                    }
+                }
+            }
+
         } else if constexpr (std::is_same_v<T, half2> || std::is_same_v<T, nv_bfloat162>) {
             float2 vals_buf[2][tile_B::I];
             auto gather_tile = [&](int tile_idx_local, float2 *vals) {
@@ -612,6 +785,114 @@ static inline void mul_mat_f_switch_ids(
         const uint3 sis1_fd = ids_data->sis1 > 0 ? init_fastdiv_values((uint32_t) ids_data->sis1) : make_uint3(0, 0, 1);
         const uint3 nch_fd  = init_fastdiv_values((uint32_t) nchannels_dst);
 
+
+#if defined(GGML_USE_HIP)
+        if constexpr (
+            cols_per_block == 16 &&
+            std::is_same_v<T, nv_bfloat162>) {
+
+            if (ids_data->tile_list) {
+
+                const dim3 compact_grid(
+                    block_nums.x,
+                    ids_data->tile_capacity,
+                    1);
+
+                if constexpr (
+                    rows_per_block == 32 &&
+                    cols_per_block == 16 &&
+                    (nwarps == 3 || nwarps == 6)) {
+
+                    const int device =
+                        ggml_cuda_get_device();
+
+                    const int cc =
+                        ggml_cuda_info()
+                            .devices[device].cc;
+
+                    const int ws =
+                        ggml_cuda_info()
+                            .devices[device].warp_size;
+
+                    const bool shape_ok =
+                        (ncols_x == 192 &&
+                         nwarps == 3 &&
+                         block_nums.x == 24) ||
+                        (ncols_x == 384 &&
+                         nwarps == 6 &&
+                         block_nums.x == 12);
+
+                    if (GGML_CUDA_CC_IS_RDNA4(cc) &&
+                        ws == 32 &&
+                        shape_ok &&
+                        ncols_x % 32 == 0 &&
+                        ids_data->n_experts == 256 &&
+                        nchannels_dst == 6) {
+
+                        const char * env =
+                            std::getenv(
+                                "OLALA_HIP_MMF_DIRECT_FRAG");
+
+                        const int mode =
+                            env ? std::atoi(env) : 0;
+
+                        if (std::getenv(
+                                "OLALA_HIP_MMF_DEBUG")) {
+
+                            fprintf(stderr,
+                                "[P1353] DIRECT_FRAG=%d "
+                                "K=%lld WAVES=%d\n",
+                                mode,
+                                (long long)(2*ncols_x),
+                                nwarps);
+                        }
+
+                        switch (mode) {
+
+case 1:
+mul_mat_f_ids<T, rows_per_block, cols_per_block, nwarps, true, 1><<<compact_grid, block_dims, nbytes_shared_total, stream>>>
+            (x, y, ids_data->ids_src_compact, ids_data->ids_dst_compact, ids_data->expert_bounds_dev, dst,
+            ncols_x, ncols_dst, nchannels_dst, stride_row, stride_col_y, stride_col_dst,
+            channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
+            sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst,
+            sis1_fd, nch_fd, ids_data->tile_list);
+return;
+
+case 2:
+mul_mat_f_ids<T, rows_per_block, cols_per_block, nwarps, true, 2><<<compact_grid, block_dims, nbytes_shared_total, stream>>>
+            (x, y, ids_data->ids_src_compact, ids_data->ids_dst_compact, ids_data->expert_bounds_dev, dst,
+            ncols_x, ncols_dst, nchannels_dst, stride_row, stride_col_y, stride_col_dst,
+            channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
+            sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst,
+            sis1_fd, nch_fd, ids_data->tile_list);
+return;
+
+case 3:
+mul_mat_f_ids<T, rows_per_block, cols_per_block, nwarps, true, 3><<<compact_grid, block_dims, nbytes_shared_total, stream>>>
+            (x, y, ids_data->ids_src_compact, ids_data->ids_dst_compact, ids_data->expert_bounds_dev, dst,
+            ncols_x, ncols_dst, nchannels_dst, stride_row, stride_col_y, stride_col_dst,
+            channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
+            sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst,
+            sis1_fd, nch_fd, ids_data->tile_list);
+return;
+
+                            default:
+                                break;
+                        }
+                    }
+                }
+
+mul_mat_f_ids<T, rows_per_block, cols_per_block, nwarps, true><<<compact_grid, block_dims, nbytes_shared_total, stream>>>
+            (x, y, ids_data->ids_src_compact, ids_data->ids_dst_compact, ids_data->expert_bounds_dev, dst,
+            ncols_x, ncols_dst, nchannels_dst, stride_row, stride_col_y, stride_col_dst,
+            channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
+            sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst,
+            sis1_fd, nch_fd, ids_data->tile_list);
+                return;
+            }
+        }
+#endif
+
         mul_mat_f_ids<T, rows_per_block, cols_per_block, nwarps><<<block_nums_ids, block_dims, nbytes_shared_total, stream>>>
             (x, y, ids_data->ids_src_compact, ids_data->ids_dst_compact, ids_data->expert_bounds_dev, dst,
             ncols_x, ncols_dst, nchannels_dst, stride_row, stride_col_y, stride_col_dst,
@@ -672,6 +953,71 @@ void mul_mat_f_cuda(
             nwarps_best = nwarps;
         }
     }
+
+
+#if defined(GGML_USE_HIP)
+
+    if constexpr (
+        rows_per_block == 32 &&
+        cols_per_block == 16 &&
+        std::is_same_v<T,nv_bfloat162>) {
+
+        if (ids &&
+            ids_data &&
+            ids_data->tile_list &&
+            nchannels_x == 256 &&
+            nchannels_dst == 6 &&
+            nsamples_x == 1 &&
+            nsamples_dst == 1 &&
+            ncols_dst > 16) {
+
+            const char * wave_env = nullptr;
+
+            if (ncols_x == 192 &&
+                nrows_x == 768) {
+
+                wave_env = std::getenv(
+                    "OLALA_HIP_MMF_WAVES_K384");
+
+            } else if (
+                ncols_x == 384 &&
+                nrows_x == 384) {
+
+                wave_env = std::getenv(
+                    "OLALA_HIP_MMF_WAVES_K768");
+            }
+
+            const int requested =
+                wave_env
+                    ? std::atoi(wave_env)
+                    : 0;
+
+            if (requested > 0 &&
+                requested <= 8 &&
+                requested*warp_size
+                    <= max_block_size) {
+
+                nwarps_best = requested;
+            }
+
+            if (std::getenv(
+                    "OLALA_HIP_MMF_DEBUG")) {
+
+                fprintf(stderr,
+                    "[P1351] "
+                    "K=%lld M=%lld "
+                    "N=%lld WAVES=%lld "
+                    "WARP=%d\n",
+                    (long long)(2*ncols_x),
+                    (long long)nrows_x,
+                    (long long)ncols_dst,
+                    (long long)nwarps_best,
+                    warp_size);
+            }
+        }
+    }
+
+#endif
 
     const int nbytes_shared_iter = nwarps_best * (volta_mma_available(cc) ? tile_A_32::I : tile_A_16::I) * (warp_size + mmf_get_padding(cc)) * 4;
     const int nbytes_cols_per_block_pad = (amd_wmma_available(cc) || amd_mfma_available(cc)) ? tile_B_16::I : tile_B_8::I;
