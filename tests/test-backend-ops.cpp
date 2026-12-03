@@ -1,3 +1,5 @@
+#include <cstdint>
+#include <cstdlib>
 // This file defines tests for various GGML ops and backends.
 // For the forward pass it asserts that the results of multiple backends computing the same GGML ops are consistent.
 // For the backward pass it asserts that the gradients from backpropagation are consistent
@@ -51,7 +53,33 @@
 #   define N_THREADS std::thread::hardware_concurrency()
 #endif
 
-static void init_tensor_uniform(ggml_tensor * tensor, float min = -1.0f, float max = 1.0f) {
+
+// Optional deterministic initialization for OLALA tests.
+// Independent of CPU worker count and scheduling.
+static uint64_t olala_test_mix64(uint64_t x) {
+    x += UINT64_C(0x9e3779b97f4a7c15);
+    x = (x ^ (x >> 30)) *
+        UINT64_C(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)) *
+        UINT64_C(0x94d049bb133111eb);
+    return x ^ (x >> 31);
+}
+
+static uint64_t olala_test_tensor_seed(uint64_t ordinal) {
+    const char * env = std::getenv("OLALA_TEST_SEED");
+
+    if (!env || !*env) {
+        return 0;
+    }
+
+    const uint64_t seed = std::strtoull(env, nullptr, 10);
+
+    return olala_test_mix64(
+        seed ^ olala_test_mix64(ordinal)
+    ) | UINT64_C(1);
+}
+
+static void init_tensor_uniform(ggml_tensor * tensor, float min = -1.0f, float max = 1.0f, uint64_t deterministic_seed = 0) {
     if (ggml_is_empty(tensor)) {
         return;
     }
@@ -66,7 +94,21 @@ static void init_tensor_uniform(ggml_tensor * tensor, float min = -1.0f, float m
             thread_local std::default_random_engine gen(std::random_device{}());
             std::uniform_real_distribution<float> distribution(min, max);
             for (size_t i = start; i < end; i++) {
-                data[i] = distribution(gen);
+                if (deterministic_seed != 0) {
+                    const uint64_t bits =
+                        olala_test_mix64(
+                            deterministic_seed ^
+                            olala_test_mix64(i)
+                        );
+
+                    const float u =
+                        float(bits >> 40) *
+                        (1.0f / 16777216.0f);
+
+                    data[i] = min + (max - min)*u;
+                } else {
+                    data[i] = distribution(gen);
+                }
             }
         };
 
@@ -1630,6 +1672,17 @@ struct test_case {
         // build graph
         ggml_cgraph * gf = ggml_new_graph_custom(ctx.get(), graph_nodes, false);
         ggml_build_forward_expand(gf, out);
+
+        // Validate the entire graph, not only its output.
+        for (int i = 0; i < ggml_graph_n_nodes(gf); ++i) {
+            ggml_tensor * node = ggml_graph_node(gf, i);
+            if (!ggml_backend_supports_op(backend, node)) {
+                fprintf(stderr,
+                        "Skipping perf: unsupported graph node %s (%s)\\n",
+                        node->name, ggml_op_desc(node));
+                return true;
+            }
+        }
 
         // warmup run
         ggml_status status = ggml_backend_graph_compute(backend, gf);
@@ -4927,11 +4980,15 @@ struct test_mamba3_mimo : public test_case {
     }
 
     void initialize_tensors(ggml_context * ctx) override {
+        uint64_t ordinal = 0;
         for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
+            const uint64_t seed =
+                olala_test_tensor_seed(++ordinal);
+
             if (strcmp(t->name, "state") == 0) {
-                init_tensor_uniform(t, -0.5f, 0.5f);
+                init_tensor_uniform(t, -0.5f, 0.5f, seed);
             } else {
-                init_tensor_uniform(t);
+                init_tensor_uniform(t, -1.0f, 1.0f, seed);
             }
         }
     }
@@ -5008,14 +5065,18 @@ struct test_mamba3_mimo_cache_fusion : public test_case {
     std::vector<ggml_tensor *> fusion_test_nodes() override { return { cpy_node, y_node }; }
 
     void initialize_tensors(ggml_context * ctx) override {
+        uint64_t ordinal = 0;
         for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
             if (ggml_is_view_op(t->op)) { continue; }
+            const uint64_t seed =
+                olala_test_tensor_seed(++ordinal);
+
             if (strcmp(t->name, "state") == 0) {
-                init_tensor_uniform(t, -0.5f, 0.5f);
+                init_tensor_uniform(t, -0.5f, 0.5f, seed);
             } else if (strcmp(t->name, "cache") == 0) {
-                init_tensor_uniform(t, 0.0f, 0.0f);
+                init_tensor_uniform(t, 0.0f, 0.0f, seed);
             } else {
-                init_tensor_uniform(t);
+                init_tensor_uniform(t, -1.0f, 1.0f, seed);
             }
         }
     }
@@ -12083,6 +12144,25 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
 // Test cases for performance evaluation: should be representative of real-world use cases
 static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     std::vector<std::unique_ptr<test_case>> test_cases;
+
+    // OLALA AMD native benchmarks
+    // Geodesic: decode and prefill
+    for (int rows : {1, 7, 32, 64, 128, 512}) {
+        test_cases.emplace_back(
+            new test_geodesic(1536, rows, 1.0f / 36));
+    }
+
+    // Mamba3-MIMO: serial and chunked paths
+    for (int tokens : {1, 7, 32, 64, 128, 256, 512}) {
+        test_cases.emplace_back(
+            new test_mamba3_mimo(
+                128, 4, 64, 48, tokens, 1));
+    }
+
+    // Batched decode
+    test_cases.emplace_back(
+        new test_mamba3_mimo(128, 4, 64, 48, 1, 4));
+
 
     // Olala factored TPA attention, decode of one sequence (contiguous cells), and the full-cache equivalent
     // (flash_attn_ext, 12 kv heads x GQA 4, softcap 150)
