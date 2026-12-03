@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/OVHai-LLM/llama.cpp.git",
+  "branch": "main",
+  "commit": "7c8d1e7d9b1fa76ec29b5cbe11db19c360a6007a",
+  "amd_checkpoint": "cbb2dc0cfaa5f7ad563a993819ef27f9a6c3bd3d",
+  "amd_tag": "amd-v0.1.0-rc1"
+}

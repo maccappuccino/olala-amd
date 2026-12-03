@@ -1,0 +1,24 @@
+schema_version: 1
+
+architectures:
+  gfx1201:
+    family: RDNA4
+    status: validated
+    rocm_reference: "7.1.0"
+    wave_size: 32
+    profile: profiles/gfx1201.env
+    mmf_direct_frag: 3
+    mmf_waves_k384: 3
+    mmf_waves_k768: 6
+
+  gfx1100:
+    family: RDNA3
+    status: unvalidated
+
+  gfx1030:
+    family: RDNA2
+    status: unvalidated
+
+distribution:
+  multiarch: planned
+  offload_compression: planned
