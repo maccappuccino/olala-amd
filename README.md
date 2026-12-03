@@ -97,7 +97,7 @@ Experimental community release.
 Validated configuration:
 
 - Linux x86_64
-- AMD RDNA4 gfx1201
+- AMD RDNA4 gfx1201 Radeon IA PRO R9700 32GB
 - ROCm 7.1.0
 - AMD Clang 20
 - AMD Ryzen 9 7945HX3D
